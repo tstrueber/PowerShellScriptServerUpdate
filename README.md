@@ -42,11 +42,18 @@ Update-ScriptServer | Where-Object Status -eq Failed
 
 `Get-Help Update-ScriptServer -Full` describes all parameters. Without `-ModuleName`, missing modules from the default list are **installed**, and older versions of all processed modules are **deleted** from `C:\Program Files\PowerShell\Modules`.
 
+## Safety checks
+
+- Installers for VS Code and Git only run with a valid signature of the expected publisher. The PowerShell ZIP must match the SHA256 hash published with the release.
+- Installers are stored below `C:\Program Files`, where only administrators can write.
+- The ZIP update keeps all-users profiles and `powershell.config.json`, which includes the machine-wide execution policy. If it fails, the previous installation is restored.
+- The module cleanup only compares versions inside the shared module folder, so the newest shared version always stays, unless you block it.
+
 ## Known limitations
 
-- **The ZIP update replaces the whole `C:\Program Files\PowerShell\7` folder.** All-users profiles and the machine-wide execution policy stored there are lost. If files are still in use, it also stops the processes that use them, including other PowerShell sessions.
-- **The module cleanup also counts copies in your own profile.** If your profile has a newer version than the shared folder, the shared version is deleted, and other users of the computer lose the module.
-- **Downloaded installers are not checked** against a signature or hash. They are downloaded over HTTPS from Microsoft and GitHub.
+- If files are still in use during the ZIP update, it stops the processes that use them, including other PowerShell sessions.
+- Apart from profiles and configuration, files that you added to `C:\Program Files\PowerShell\7` yourself are not kept by the ZIP update.
+- A module counts as up to date when any module folder holds the newest version, including your own profile. The shared copy can then stay on an older version.
 
 ## Coming from the script
 

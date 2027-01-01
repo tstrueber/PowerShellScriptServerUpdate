@@ -22,7 +22,7 @@ function Update-ScriptServer {
 
   .PARAMETER UsePowerShellZip
   Updates PowerShell from the ZIP package on GitHub instead of winget. The installation folder is replaced after
-  this session has been closed.
+  this session has been closed. All-users profiles and the machine-wide configuration are kept.
 
   .PARAMETER ProxyUri
   Proxy for all downloads, for example http://proxy.example.com:8080. The Windows credentials of the current
@@ -38,7 +38,8 @@ function Update-ScriptServer {
   The folder for transcripts and installer logs.
 
   .PARAMETER DownloadPath
-  The folder for temporary downloads. Default: a folder in the temp directory of the current account.
+  The folder for downloaded installers. Use a folder that only administrators can write to, like the default below
+  Program Files, so that nobody can swap an installer before it runs. Modules are buffered in the temp directory.
 
   .EXAMPLE
   Update-ScriptServer
@@ -93,7 +94,7 @@ function Update-ScriptServer {
     [string]$LogPath = "$env:ProgramData\PowerShellScriptServerUpdate\Logs",
 
     [ValidateNotNullOrEmpty()]
-    [string]$DownloadPath = (Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'PowerShellScriptServerUpdate')
+    [string]$DownloadPath = "$env:ProgramFiles\PowerShellScriptServerUpdate\Downloads"
   )
 
   Assert-UpdateEnvironment
@@ -119,7 +120,7 @@ function Update-ScriptServer {
     # Fixed order: PowerShell comes last because its update affects the running session.
     $steps = [ordered]@{
       Modules    = {
-        Update-GalleryModule -ModuleName $ModuleName -BlockedVersion $BlockedVersion -ModulePath $ModulePath -TempPath (Join-Path -Path $DownloadPath -ChildPath 'Modules')
+        Update-GalleryModule -ModuleName $ModuleName -BlockedVersion $BlockedVersion -ModulePath $ModulePath -TempPath (Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'PowerShellScriptServerUpdate')
       }
       VSCode     = { Update-VSCode -InstallPath $VSCodePath -DownloadPath $DownloadPath -Proxy $proxy }
       Git        = { Update-GitForWindows -DownloadPath $DownloadPath -LogPath $LogPath -Proxy $proxy }

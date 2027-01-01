@@ -134,7 +134,11 @@ function Remove-OldModuleVersion {
   param([string]$ModuleName, [string[]]$BlockedVersions, [string]$ModulePath)
 
   Write-Host "Checking for older versions of $ModuleName"
-  $allVersions = @(Get-Module -Name $ModuleName -ListAvailable -ErrorAction SilentlyContinue | Sort-Object Version -Descending)
+  # Only compare copies in the managed folder. A newer copy elsewhere, for example in the admin's own profile,
+  # must not cause the copy that all other users need to be deleted.
+  $allVersions = @(Get-Module -Name $ModuleName -ListAvailable -ErrorAction SilentlyContinue |
+      Where-Object { Test-PathInside -Path $_.ModuleBase -Root $ModulePath } |
+      Sort-Object Version -Descending)
   if ($allVersions.Count -eq 0) { return }
 
   $newestAllowed = $allVersions | Where-Object { $BlockedVersions -notcontains $_.Version.ToString() } | Select-Object -First 1

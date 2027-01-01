@@ -3,6 +3,8 @@ function Invoke-PowerShellZipInstall {
     [Parameter(Mandatory = $true)]
     [string]$ZipPath,
     [Parameter(Mandatory = $true)]
+    [string]$ExpectedHash,
+    [Parameter(Mandatory = $true)]
     [string]$DestinationPath,
     [Parameter(Mandatory = $true)]
     [string]$InstallLogPath
@@ -16,11 +18,13 @@ function Invoke-PowerShellZipInstall {
   # ExtractToDirectory(string, string, bool) -> "Cannot find an overload for ExtractToDirectory ... count: 3".
   # Instead the current installation is moved aside (killing locking processes if necessary), the zip is
   # extracted into an empty folder with the 2-argument overload, and the old installation is deleted afterwards.
-  # If the extraction fails, the old installation is restored.
+  # All-users profiles and the machine-wide configuration are carried over before the old installation is deleted.
+  # If the extraction or the carry-over fails, the old installation is restored.
   $q = { param([string]$s) "'" + $s.Replace("'", "''") + "'" }
   $helperVariables = @"
 `$parentPid       = $PID
 `$zipPath         = $(& $q $ZipPath)
+`$expectedHash    = $(& $q $ExpectedHash)
 `$destinationPath = $(& $q ([System.IO.Path]::GetFullPath($DestinationPath).TrimEnd('\')))
 `$installLogPath  = $(& $q $InstallLogPath)
 "@
@@ -73,10 +77,45 @@ function Invoke-WithLockRetry {
   return $false
 }
 
+function Copy-MachineSetting {
+  # Carries the machine-wide settings in $PSHOME over to the new installation: all-users profiles of every host
+  # and powershell.config.json, which holds the machine-wide execution policy.
+  param([string]$From, [string]$To)
+  Get-ChildItem -LiteralPath $From -File | Where-Object { $_.Name -eq 'profile.ps1' -or $_.Name -like '*_profile.ps1' } | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination $To -Force -ErrorAction Stop
+    Write-Host "Profile carried over: $($_.Name)"
+  }
+
+  $oldConfig = Join-Path $From 'powershell.config.json'
+  $newConfig = Join-Path $To 'powershell.config.json'
+  if (-not (Test-Path -LiteralPath $oldConfig)) { return }
+  if (Test-Path -LiteralPath $newConfig) {
+    # Existing settings win, settings that only the new version has are kept.
+    try {
+      $merged = [System.IO.File]::ReadAllText($newConfig) | ConvertFrom-Json
+      $existing = [System.IO.File]::ReadAllText($oldConfig) | ConvertFrom-Json
+      foreach ($property in $existing.PSObject.Properties) {
+        $merged | Add-Member -MemberType NoteProperty -Name $property.Name -Value $property.Value -Force
+      }
+      [System.IO.File]::WriteAllText($newConfig, ($merged | ConvertTo-Json -Depth 20))
+      Write-Host 'powershell.config.json carried over and merged.'
+      return
+    }
+    catch { Write-Host "powershell.config.json could not be merged, keeping the existing file. Error: $_" }
+  }
+  Copy-Item -LiteralPath $oldConfig -Destination $newConfig -Force -ErrorAction Stop
+  Write-Host 'powershell.config.json carried over.'
+}
+
 Start-Transcript -Path $installLogPath | Out-Null
 try {
   Wait-Process -Id $parentPid -Timeout 300 -ErrorAction SilentlyContinue
   Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+  # The file was checked after the download. Check it again, because time has passed since then.
+  if ((Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash -ne $expectedHash) {
+    throw "The SHA256 hash of $zipPath does not match the published hash."
+  }
 
   # 1. Move the current installation aside. A rename fails as long as any file inside is in use.
   $moved = $false
@@ -92,9 +131,10 @@ try {
   try {
     [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $destinationPath)
     Write-Host "Zip extracted to $destinationPath"
+    if ($moved) { Copy-MachineSetting -From $backupPath -To $destinationPath }
   }
   catch {
-    Write-Host "Extraction failed, restoring the previous installation. Error: $_"
+    Write-Host "Installation failed, restoring the previous installation. Error: $_"
     if (Test-Path -LiteralPath $destinationPath) { Remove-Item -LiteralPath $destinationPath -Recurse -Force -ErrorAction SilentlyContinue }
     if ($moved) { Rename-Item -LiteralPath $backupPath -NewName (Split-Path -Path $destinationPath -Leaf) -ErrorAction Stop }
     throw
@@ -114,6 +154,7 @@ try {
 }
 catch {
   Write-Host "PowerShell zip extraction failed. Error: $_"
+  Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
   exit 1
 }
 finally {

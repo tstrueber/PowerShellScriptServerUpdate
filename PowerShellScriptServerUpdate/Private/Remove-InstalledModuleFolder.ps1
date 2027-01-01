@@ -15,9 +15,7 @@ function Remove-InstalledModuleFolder {
   # This is intentional because modules are deployed via Save-Module.
   # Only folders below the managed module path are touched. Modules shipped with PowerShell ($PSHOME\Modules),
   # Windows PowerShell or user scope modules are never deleted.
-  $normalizedBase = [System.IO.Path]::GetFullPath($ModuleBasePath).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
-  $normalizedRoot = [System.IO.Path]::GetFullPath($AllowedRootPath).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
-  if (-not $normalizedBase.StartsWith($normalizedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+  if (-not (Test-PathInside -Path $ModuleBasePath -Root $AllowedRootPath)) {
     Write-Host ("Skipping {0} {1}: {2} is outside the managed module path {3}." -f $ModuleName, $ModuleVersion, $ModuleBasePath, $AllowedRootPath) -ForegroundColor Yellow
     return $false
   }

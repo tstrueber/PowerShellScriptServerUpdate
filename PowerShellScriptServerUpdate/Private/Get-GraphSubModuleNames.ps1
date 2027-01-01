@@ -29,11 +29,10 @@ function Get-GraphSubModuleNames {
 
   # Additionally include locally installed sub-modules in the managed module path that are not (or no longer)
   # referenced by the meta module. Microsoft.Graph.Beta.* is excluded when processing Microsoft.Graph.
-  $normalizedRoot = [System.IO.Path]::GetFullPath($ManagedModulePath).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
   $localModules = Get-Module -Name "$MetaModuleName.*" -ListAvailable -ErrorAction SilentlyContinue |
     Where-Object {
       ($MetaModuleName -ne 'Microsoft.Graph' -or $_.Name -notlike 'Microsoft.Graph.Beta*') -and
-      ([System.IO.Path]::GetFullPath($_.ModuleBase).StartsWith($normalizedRoot, [System.StringComparison]::OrdinalIgnoreCase))
+      (Test-PathInside -Path $_.ModuleBase -Root $ManagedModulePath)
     }
   foreach ($localModule in $localModules) {
     if ($seen.Add($localModule.Name)) {

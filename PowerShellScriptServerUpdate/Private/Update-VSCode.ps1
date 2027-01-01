@@ -56,6 +56,8 @@ function Update-VSCodeApplication {
   }
 
   try {
+    Assert-InstallerSignature -Path $installer -Publisher 'Microsoft Corporation'
+
     Write-Host "Closing any running instances of VS Code..."
     $processes = Get-Process -Name "Code" -ErrorAction SilentlyContinue
     $processes | ForEach-Object { [void]$_.CloseMainWindow() }

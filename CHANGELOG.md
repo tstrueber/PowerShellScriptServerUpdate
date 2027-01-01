@@ -10,5 +10,8 @@ First version as a PowerShell module, based on `Update-PS_Modules_VSCode.ps1` 2.
 - A failed winget check, or a PowerShell installation that winget does not manage, is reported as `Failed`. The script reported "No newer PowerShell version found".
 - A component that fails no longer stops the others.
 - Errors are thrown. The script ended the session with `exit`.
-- Logs go to `%ProgramData%\PowerShellScriptServerUpdate\Logs`. Downloads go to the temp folder of the current account instead of `C:\Temp`.
+- Logs go to `%ProgramData%\PowerShellScriptServerUpdate\Logs`. Installers are downloaded to a folder below `C:\Program Files` instead of `C:\Temp`.
 - The trust setting of the PowerShell Gallery and the proxy settings of the session are restored after the run.
+- The ZIP update of PowerShell keeps all-users profiles and the machine-wide configuration. The script deleted them.
+- The module cleanup no longer deletes the newest shared version when a newer copy exists in a user profile.
+- Installers only run with a valid signature of the expected publisher. The PowerShell ZIP is checked against its published hash.

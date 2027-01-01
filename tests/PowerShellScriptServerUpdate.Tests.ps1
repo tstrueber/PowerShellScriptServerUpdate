@@ -96,6 +96,16 @@ Describe 'Gallery modules' {
     Should -Invoke Save-Module -ModuleName PowerShellScriptServerUpdate -Times 0 -Exactly
     Should -Invoke Set-PSRepository -ModuleName PowerShellScriptServerUpdate -Times 0 -Exactly
   }
+  It 'keeps the newest shared version when a newer copy exists elsewhere' {
+    $private = Join-Path $TestDrive ([guid]::NewGuid())
+    New-FakeModule $root FakeMod 1.0.0
+    New-FakeModule $root FakeMod 1.5.0
+    New-FakeModule $private FakeMod 2.0.0
+    $env:PSModulePath = $private + [System.IO.Path]::PathSeparator + $env:PSModulePath
+    InModuleScope PowerShellScriptServerUpdate -Parameters @{ a = $arguments } { Update-GalleryModule @a } | Out-Null
+    (Get-ChildItem (Join-Path $root FakeMod)).Name | Should -Be '1.5.0'
+    Join-Path $private FakeMod 2.0.0 | Should -Exist
+  }
   It 'never deletes outside the managed folder' {
     New-FakeModule $root FakeMod 1.0.0
     $outside = Join-Path $root FakeMod 1.0.0
@@ -119,6 +129,7 @@ Describe 'Git' {
     Mock Get-Command { [pscustomobject]@{ Source = 'Invoke-FakeGit' } } -ModuleName PowerShellScriptServerUpdate -ParameterFilter { $Name -eq 'git.exe' }
     Mock Get-GitHubVersion { '2.48.0.windows.1' } -ModuleName PowerShellScriptServerUpdate
     Mock Save-FileDownload { $true } -ModuleName PowerShellScriptServerUpdate
+    Mock Assert-InstallerSignature -ModuleName PowerShellScriptServerUpdate
     Mock Start-Process { [pscustomobject]@{ ExitCode = $global:FakeExitCode } } -ModuleName PowerShellScriptServerUpdate
     function global:Invoke-FakeGit { 'git version 2.47.1.windows.2' }
     try {
@@ -152,19 +163,113 @@ Describe 'PowerShell via winget' {
   }
 }
 
+Describe 'Download checks' {
+  BeforeAll {
+    # Get-AuthenticodeSignature only exists on Windows, so the tests always use a replacement.
+    InModuleScope PowerShellScriptServerUpdate { function script:Get-AuthenticodeSignature { param($LiteralPath, $ErrorAction) $global:FakeSignature } }
+    function New-FakeSignature([string]$Status, [string]$Subject) {
+      $key = [System.Security.Cryptography.RSA]::Create(2048)
+      $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new($Subject, $key, 'SHA256', [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+      $certificate = $request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddDays(1))
+      [pscustomobject]@{ Status = $Status; SignerCertificate = $certificate }
+    }
+  }
+  AfterAll {
+    InModuleScope PowerShellScriptServerUpdate { Remove-Item function:script:Get-AuthenticodeSignature }
+    Remove-Variable FakeSignature -Scope Global -ErrorAction SilentlyContinue
+  }
+  It 'accepts only a valid signature of the expected publisher (<status>, <subject>)' -ForEach @(
+    @{ status = 'Valid'; subject = 'CN=Microsoft Corporation, O=Microsoft Corporation, C=US'; ok = $true }
+    @{ status = 'Valid'; subject = 'CN=Microsoft Corporation Fake, O=Microsoft Corporation'; ok = $false }
+    @{ status = 'HashMismatch'; subject = 'CN=Microsoft Corporation'; ok = $false }
+    @{ status = 'NotSigned'; subject = 'CN=Microsoft Corporation'; ok = $false }
+  ) {
+    $global:FakeSignature = New-FakeSignature $status $subject
+    $check = { InModuleScope PowerShellScriptServerUpdate { Assert-InstallerSignature -Path x -Publisher 'Microsoft Corporation' } }
+    if ($ok) { $check | Should -Not -Throw } else { $check | Should -Throw '*was not run*' }
+  }
+  It 'does not run an installer with a bad signature' {
+    Mock Get-Command { [pscustomobject]@{ Source = 'Invoke-FakeGit' } } -ModuleName PowerShellScriptServerUpdate -ParameterFilter { $Name -eq 'git.exe' }
+    Mock Get-GitHubVersion { '2.48.0.windows.1' } -ModuleName PowerShellScriptServerUpdate
+    Mock Save-FileDownload { $true } -ModuleName PowerShellScriptServerUpdate
+    Mock Start-Process -ModuleName PowerShellScriptServerUpdate
+    $global:FakeSignature = New-FakeSignature 'NotSigned' 'CN=x'
+    function global:Invoke-FakeGit { 'git version 2.47.1.windows.2' }
+    try { $result = InModuleScope PowerShellScriptServerUpdate { Update-GitForWindows -DownloadPath x -LogPath x } }
+    finally { Remove-Item function:global:Invoke-FakeGit }
+    $result.Status | Should -Be 'Failed'
+    Should -Invoke Start-Process -ModuleName PowerShellScriptServerUpdate -Times 0 -Exactly
+  }
+  It 'finds the published hash in a UTF-16 list, as PowerShell publishes it' {
+    $list = Join-Path $TestDrive 'hashes.sha256'
+    [System.IO.File]::WriteAllText($list, "$('a' * 64) *PowerShell-7.7.1-win-arm64.zip`r`n$('b' * 64) *PowerShell-7.7.1-win-x64.zip`r`n", [System.Text.Encoding]::Unicode)
+    InModuleScope PowerShellScriptServerUpdate -Parameters @{ l = $list } { Get-PublishedHash $l 'PowerShell-7.7.1-win-x64.zip' } | Should -Be ('B' * 64)
+    { InModuleScope PowerShellScriptServerUpdate -Parameters @{ l = $list } { Get-PublishedHash $l 'other.zip' } } | Should -Throw
+  }
+  It 'rejects a file with another hash' {
+    $file = Join-Path $TestDrive 'file.bin'
+    Set-Content $file 'content'
+    $hash = (Get-FileHash $file).Hash
+    InModuleScope PowerShellScriptServerUpdate -Parameters @{ f = $file; h = $hash } {
+      { Assert-FileHash $f $h } | Should -Not -Throw
+      { Assert-FileHash $f ('0' * 64) } | Should -Throw
+    }
+  }
+}
+
 Describe 'PowerShell via ZIP' {
-  It 'builds a helper script without syntax errors, also for paths with quotes' {
+  BeforeEach {
+    # Runs the real helper script in its own process against temporary folders.
+    $script:base = Join-Path $TestDrive "it's $([guid]::NewGuid())"
+    $script:target = Join-Path $base '7'
+    $source = Join-Path $base 'source'
+    New-Item $target, $source -ItemType Directory -Force | Out-Null
+    Set-Content (Join-Path $target 'pwsh.txt') 'old'
+    Set-Content (Join-Path $target 'profile.ps1') 'all hosts'
+    Set-Content (Join-Path $target 'Microsoft.VSCode_profile.ps1') 'vscode'
+    Set-Content (Join-Path $target 'powershell.config.json') '{"Microsoft.PowerShell:ExecutionPolicy":"AllSigned","ExperimentalFeatures":["One"]}'
+    Set-Content (Join-Path $source 'pwsh.txt') 'new'
+    Set-Content (Join-Path $source 'powershell.config.json') '{"Microsoft.PowerShell:ExecutionPolicy":"RemoteSigned","NewSetting":true}'
+    $script:zip = Join-Path $base 'p.zip'
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($source, $zip)
+    $script:log = Join-Path $base 'install.log'
+
     Mock Start-Process { $global:HelperArguments = $ArgumentList } -ModuleName PowerShellScriptServerUpdate
-    try {
-      InModuleScope PowerShellScriptServerUpdate { Invoke-PowerShellZipInstall -ZipPath "C:\it's\a.zip" -DestinationPath 'C:\x\7' -InstallLogPath 'C:\x\l.log' }
+    function Invoke-Helper([string]$Hash) {
+      InModuleScope PowerShellScriptServerUpdate -Parameters @{ z = $zip; h = $Hash; d = $target; l = $log } {
+        Invoke-PowerShellZipInstall -ZipPath $z -ExpectedHash $h -DestinationPath $d -InstallLogPath $l
+      }
       $code = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($global:HelperArguments[-1]))
-      $errors = $null
-      [System.Management.Automation.Language.Parser]::ParseInput($code, [ref]$null, [ref]$errors) | Out-Null
-      $errors | Should -BeNullOrEmpty
-      $code | Should -Match ([regex]::Escape("'C:\it''s\a.zip'"))
+      $code = $code -replace '(?m)^\$parentPid\s*=.*$', '$parentPid = 2147483647' # do not wait for the test run
+      $file = Join-Path $base 'helper.ps1'
+      Set-Content $file $code
+      $shell = if ($IsWindows) { 'powershell.exe' } else { 'pwsh' }
+      & $shell -NoProfile -ExecutionPolicy Bypass -File $file | Out-Null
+      $LASTEXITCODE
     }
-    finally {
-      Remove-Variable HelperArguments -Scope Global -ErrorAction SilentlyContinue
+  }
+  AfterEach { Remove-Variable HelperArguments -Scope Global -ErrorAction SilentlyContinue }
+
+  It 'replaces the installation and keeps profiles and configuration' {
+    Invoke-Helper (Get-FileHash $zip).Hash | Should -Be 0
+    Get-Content (Join-Path $target 'pwsh.txt') | Should -Be 'new'
+    Get-Content (Join-Path $target 'profile.ps1') | Should -Be 'all hosts'
+    Get-Content (Join-Path $target 'Microsoft.VSCode_profile.ps1') | Should -Be 'vscode'
+    $config = Get-Content (Join-Path $target 'powershell.config.json') -Raw | ConvertFrom-Json -AsHashtable
+    $config['Microsoft.PowerShell:ExecutionPolicy'] | Should -Be 'AllSigned'
+    , $config['ExperimentalFeatures'] | Should -BeOfType [array]
+    $config['NewSetting'] | Should -BeTrue
+    Get-ChildItem $base -Filter '7_old_*' | Should -BeNullOrEmpty
+  }
+  It 'keeps the old installation when the ZIP is <case>' -ForEach @(@{ case = 'changed' }, @{ case = 'damaged' }) {
+    if ($case -eq 'damaged') {
+      Set-Content $zip 'not a zip'
+      $hash = (Get-FileHash $zip).Hash
     }
+    else { $hash = '0' * 64 }
+    Invoke-Helper $hash | Should -Be 1
+    Get-Content (Join-Path $target 'pwsh.txt') | Should -Be 'old'
+    Get-Content (Join-Path $target 'profile.ps1') | Should -Be 'all hosts'
+    Get-ChildItem $base -Filter '7_old_*' | Should -BeNullOrEmpty
   }
 }

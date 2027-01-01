@@ -53,6 +53,7 @@ function Update-GitForWindows {
   }
 
   try {
+    Assert-InstallerSignature -Path $installer -Publisher 'Johannes Schindelin' # maintainer of Git for Windows
     Write-Host "Installing Git silently. Install log: $installLog"
     $arguments = @('/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES', '/NOCANCEL', "/LOG=`"$installLog`"")
     $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru -ErrorAction Stop

@@ -111,19 +111,28 @@ function Update-PowerShellWithZip {
   $fileName = "PowerShell-$remoteText-win-x64.zip"
   $zipPath = Join-Path -Path $DownloadPath -ChildPath $fileName
   $installLog = Join-Path -Path $LogPath -ChildPath "$(Get-Date -Format "yyyyMMdd_HHmmss")_PowerShell-$remoteText-zip-install.log"
-  if (-not (Save-FileDownload -Url "https://github.com/PowerShell/PowerShell/releases/download/v$remoteText/$fileName" -Destination $zipPath -Proxy $Proxy)) {
+  $hashListPath = Join-Path -Path $DownloadPath -ChildPath "PowerShell-$remoteText-hashes.sha256"
+  $releaseUrl = "https://github.com/PowerShell/PowerShell/releases/download/v$remoteText"
+  if (-not (Save-FileDownload -Url "$releaseUrl/hashes.sha256" -Destination $hashListPath -Proxy $Proxy) -or
+    -not (Save-FileDownload -Url "$releaseUrl/$fileName" -Destination $zipPath -Proxy $Proxy)) {
     Write-Host "PowerShell ZIP download failed after all retries. Skipping installation." -ForegroundColor Red
     return New-UpdateResult @result -Status Failed -Message 'Download failed after all retries.'
   }
 
   try {
+    $expectedHash = Get-PublishedHash -HashListPath $hashListPath -FileName $fileName
+    Assert-FileHash -Path $zipPath -ExpectedHash $expectedHash
     Unblock-File -Path $zipPath -ErrorAction Stop
-    Invoke-PowerShellZipInstall -ZipPath $zipPath -DestinationPath $targetPath -InstallLogPath $installLog
+    Invoke-PowerShellZipInstall -ZipPath $zipPath -ExpectedHash $expectedHash -DestinationPath $targetPath -InstallLogPath $installLog
     Write-Host "PowerShell ZIP extraction was started in the background. Close this session to let it finish. Log: $installLog" -ForegroundColor Green
     New-UpdateResult @result -Status Started -Message "Close this session to let the update finish. Log: $installLog"
   }
   catch {
     Write-Host "Failed to start the PowerShell ZIP extraction. Error: $PSItem" -ForegroundColor Red
+    Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
     New-UpdateResult @result -Status Failed -Message "$PSItem"
+  }
+  finally {
+    Remove-Item -LiteralPath $hashListPath -Force -ErrorAction SilentlyContinue
   }
 }
