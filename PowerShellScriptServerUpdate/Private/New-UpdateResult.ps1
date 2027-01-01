@@ -1,6 +1,6 @@
 function New-UpdateResult {
   param(
-    [Parameter(Mandatory)][ValidateSet('PowerShell', 'Modules', 'VSCode', 'Git')][string]$Component,
+    [Parameter(Mandatory)][ValidateSet('PowerShell', 'Modules', 'VSCode', 'Git', 'Report')][string]$Component,
     [Parameter(Mandatory)][string]$Name,
     [Parameter(Mandatory)][ValidateSet('Installed', 'Updated', 'UpToDate', 'Removed', 'Started', 'Skipped', 'Failed', 'WhatIf')][string]$Status,
     [string]$PreviousVersion,
@@ -15,5 +15,14 @@ function New-UpdateResult {
     PreviousVersion = $PreviousVersion
     Version         = $Version
     Message         = $Message
+  }
+}
+
+filter Tee-ResultList {
+  # Collects the results for the report and passes them on at once.
+  param([System.Collections.Generic.List[psobject]]$List)
+  if ($null -ne $_) {
+    $List.Add($_)
+    $_
   }
 }

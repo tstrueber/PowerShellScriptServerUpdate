@@ -14,3 +14,20 @@ jobs:
       - name: Analyze and test
         shell: pwsh
         run: ./build/Test.ps1
+  release-notes:
+    # Depends on the availability of GitHub and the PowerShell Gallery, so it does not block a merge or a release.
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read real release notes
+        shell: pwsh
+        run: |
+          Import-Module Pester -MinimumVersion 5.0 -MaximumVersion 5.99
+          $result = Invoke-Pester -Path ./tests/Online.Tests.ps1 -PassThru -Output Detailed
+          if ($result.Result -ne 'Passed') { throw "$($result.FailedCount) tests failed." }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sample-report
+          path: sample-report.html

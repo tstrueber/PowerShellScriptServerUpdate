@@ -15,3 +15,7 @@ First version as a PowerShell module, based on `Update-PS_Modules_VSCode.ps1` 2.
 - The ZIP update of PowerShell keeps all-users profiles and the machine-wide configuration. The script deleted them.
 - The module cleanup no longer deletes the newest shared version when a newer copy exists in a user profile.
 - Installers only run with a valid signature of the expected publisher. The PowerShell ZIP is checked against its published hash.
+- Only installed software and modules are updated. The script also installed missing modules, which now needs `-InstallMissing`.
+- An HTML report lists old and new versions with the release notes in between. It can be mailed through SMTP or Microsoft Graph.
+- Updated VS Code extensions are listed with both versions.
+- The ZIP update of PowerShell runs from its own file, `Scripts/Install-PowerShellZip.ps1`.

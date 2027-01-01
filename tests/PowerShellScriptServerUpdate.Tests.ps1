@@ -70,7 +70,7 @@ Describe 'Gallery modules' {
     New-Item $root -ItemType Directory | Out-Null
     $script:oldPath = $env:PSModulePath
     $env:PSModulePath = $root + [System.IO.Path]::PathSeparator + $env:PSModulePath
-    $script:arguments = @{ ModuleName = 'FakeMod'; BlockedVersion = @{ FakeMod = @('3.0.0') }; ModulePath = $root; TempPath = "$TestDrive/tmp" }
+    $script:arguments = @{ InstallMissing = $true; ModuleName = 'FakeMod'; BlockedVersion = @{ FakeMod = @('3.0.0') }; ModulePath = $root; TempPath = "$TestDrive/tmp" }
 
     Mock Get-PSRepository { [pscustomobject]@{ InstallationPolicy = 'Untrusted' } } -ModuleName PowerShellScriptServerUpdate
     Mock Set-PSRepository -ModuleName PowerShellScriptServerUpdate
@@ -94,6 +94,29 @@ Describe 'Gallery modules' {
     $result = InModuleScope PowerShellScriptServerUpdate -Parameters @{ a = $arguments } { Update-GalleryModule @a }
     $result.Status | Should -Be 'Installed'
     Should -Invoke Set-PSRepository -ModuleName PowerShellScriptServerUpdate -ParameterFilter { $InstallationPolicy -eq 'Untrusted' } -Times 1 -Exactly
+  }
+  It 'skips modules that are not installed, unless -InstallMissing is used' {
+    $arguments.InstallMissing = $false
+    $result = InModuleScope PowerShellScriptServerUpdate -Parameters @{ a = $arguments } { Update-GalleryModule @a }
+    $result.Status | Should -Be 'Skipped'
+    Should -Invoke Find-Module -ModuleName PowerShellScriptServerUpdate -Times 0 -Exactly
+    Join-Path $root FakeMod | Should -Not -Exist
+  }
+  It 'still replaces a module of which only a blocked version is installed' {
+    $arguments.InstallMissing = $false
+    New-FakeModule $root FakeMod 3.0.0
+    InModuleScope PowerShellScriptServerUpdate -Parameters @{ a = $arguments } { Update-GalleryModule @a } | Out-Null
+    (Get-ChildItem (Join-Path $root FakeMod)).Name | Should -Be '2.0.0'
+  }
+  It 'handles Microsoft Graph sub-modules: <case>' -ForEach @(
+    @{ case = 'nothing installed'; installed = @(); expected = @() }
+    @{ case = 'one sub-module installed'; installed = @('Microsoft.Graph.Users'); expected = @('Microsoft.Graph.Users') }
+    @{ case = 'the meta module installed'; installed = @('Microsoft.Graph'); expected = @('Microsoft.Graph.Groups', 'Microsoft.Graph.Users', 'Microsoft.Graph') }
+  ) {
+    Mock Get-GraphSubModuleNames { 'Microsoft.Graph.Groups', 'Microsoft.Graph.Users' } -ModuleName PowerShellScriptServerUpdate
+    foreach ($module in $installed) { New-FakeModule $root $module 1.0.0 }
+    $list = InModuleScope PowerShellScriptServerUpdate -Parameters @{ r = $root } { Resolve-ModuleList -ModuleName 'Microsoft.Graph' -ModulePath $r }
+    @($list | Where-Object Process).Name | Should -Be $expected
   }
   It 'changes nothing with -WhatIf' {
     New-FakeModule $root FakeMod 1.0.0
@@ -153,7 +176,7 @@ Describe 'Git' {
 
 Describe 'PowerShell via winget' {
   It '<case> is reported as <status>' -ForEach @(
-    @{ case = 'a successful upgrade'; upgradeList = 0, 'Microsoft.PowerShell'; list = 0, 'Microsoft.PowerShell'; upgrade = 0; status = 'Updated' }
+    @{ case = 'a successful upgrade'; upgradeList = 0, 'PowerShell Microsoft.PowerShell 7.6.0.0 7.6.1.0 winget'; list = 0, 'Microsoft.PowerShell'; upgrade = 0; status = 'Updated'; version = '7.6.1' }
     @{ case = 'a failed upgrade'; upgradeList = 0, 'Microsoft.PowerShell'; list = 0, 'Microsoft.PowerShell'; upgrade = 1; status = 'Failed' }
     @{ case = 'no upgrade'; upgradeList = -1978335212, ''; list = 0, 'Microsoft.PowerShell'; upgrade = 0; status = 'UpToDate' }
     @{ case = 'an unmanaged installation'; upgradeList = -1978335212, ''; list = -1978335212, ''; upgrade = 0; status = 'Failed' }
@@ -165,7 +188,9 @@ Describe 'PowerShell via winget' {
         $answer = if ($Arguments -contains '--upgrade-available') { $c.upgradeList } else { $c.list }
         [pscustomobject]@{ ExitCode = $answer[0]; Output = $answer[1] }
       }
-      (Update-PowerShellWithWinget -WingetPath x).Status | Should -Be $c.status
+      $result = Update-PowerShellWithWinget -WingetPath x
+      $result.Status | Should -Be $c.status
+      if ($c.version) { $result.Version | Should -Be $c.version }
     }
   }
 }
@@ -241,22 +266,26 @@ Describe 'PowerShell via ZIP' {
     [System.IO.Compression.ZipFile]::CreateFromDirectory($source, $zip)
     $script:log = Join-Path $base 'install.log'
 
-    Mock Start-Process { $global:HelperArguments = $ArgumentList } -ModuleName PowerShellScriptServerUpdate
     function Invoke-Helper([string]$Hash) {
-      InModuleScope PowerShellScriptServerUpdate -Parameters @{ z = $zip; h = $Hash; d = $target; l = $log } {
-        Invoke-PowerShellZipInstall -ZipPath $z -ExpectedHash $h -DestinationPath $d -InstallLogPath $l
-      }
-      $code = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($global:HelperArguments[-1]))
-      $code = $code -replace '(?m)^\$parentPid\s*=.*$', '$parentPid = 2147483647' # do not wait for the test run
-      $file = Join-Path $base 'helper.ps1'
-      Set-Content $file $code
+      $file = Join-Path $PSScriptRoot '../PowerShellScriptServerUpdate/Scripts/Install-PowerShellZip.ps1'
       $shell = if ($IsWindows) { 'powershell.exe' } else { 'pwsh' }
-      & $shell -NoProfile -ExecutionPolicy Bypass -File $file | Out-Null
+      & $shell -NoProfile -ExecutionPolicy Bypass -File $file -ParentProcessId 2147483647 -ZipPath $zip -ExpectedHash $Hash -DestinationPath $target -InstallLogPath $log | Out-Null
       $LASTEXITCODE
     }
   }
-  AfterEach { Remove-Variable HelperArguments -Scope Global -ErrorAction SilentlyContinue }
 
+  It 'starts the separate script with quoted paths' {
+    Mock Start-Process { $global:HelperArguments = $ArgumentList -join ' ' } -ModuleName PowerShellScriptServerUpdate
+    try {
+      InModuleScope PowerShellScriptServerUpdate { Invoke-PowerShellZipInstall -ZipPath 'C:\Program Files\a.zip' -ExpectedHash AB -DestinationPath 'C:\Program Files\PowerShell\7\' -InstallLogPath 'C:\x y\l.log' }
+      [regex]::Match($global:HelperArguments, '-File "([^"]+Install-PowerShellZip\.ps1)" ').Groups[1].Value | Should -Exist
+      $global:HelperArguments | Should -BeLike "*-ParentProcessId $PID -ZipPath ""C:\Program Files\a.zip"" -ExpectedHash AB -DestinationPath ""C:\Program Files\PowerShell\7"" -InstallLogPath ""C:\x y\l.log"""
+    }
+    finally { Remove-Variable HelperArguments -Scope Global -ErrorAction SilentlyContinue }
+  }
+  It 'contains only ASCII characters, because Windows PowerShell 5.1 runs it' {
+    Get-Content (Join-Path $PSScriptRoot '../PowerShellScriptServerUpdate/Scripts/Install-PowerShellZip.ps1') -Raw | Should -Not -Match '[^\x00-\x7F]'
+  }
   It 'replaces the installation and keeps profiles and configuration' {
     Invoke-Helper (Get-FileHash $zip).Hash | Should -Be 0
     Get-Content (Join-Path $target 'pwsh.txt') | Should -Be 'new'
@@ -278,5 +307,180 @@ Describe 'PowerShell via ZIP' {
     Get-Content (Join-Path $target 'pwsh.txt') | Should -Be 'old'
     Get-Content (Join-Path $target 'profile.ps1') | Should -Be 'all hosts'
     Get-ChildItem $base -Filter '7_old_*' | Should -BeNullOrEmpty
+  }
+}
+
+Describe 'VS Code extensions' {
+  It 'reports each updated extension with both versions' {
+    InModuleScope PowerShellScriptServerUpdate {
+      $folder = Join-Path $TestDrive 'code'
+      New-Item (Join-Path $folder 'bin') -ItemType Directory -Force | Out-Null
+      $cli = Join-Path $folder 'bin' 'code.cmd'
+      $state = Join-Path $folder 'state'
+      if ($IsWindows) {
+        Set-Content $cli "@echo off`r`nif ""%1""==""--update-extensions"" (echo x> ""$state"" & exit /b 0)`r`nif exist ""$state"" (echo a.one@2.0.0) else (echo a.one@1.0.0)`r`necho b.two@1.0.0"
+      }
+      else {
+        Set-Content $cli "#!/bin/sh`nif [ ""`$1"" = --update-extensions ]; then touch '$state'; exit 0; fi`n[ -e '$state' ] && echo a.one@2.0.0 || echo a.one@1.0.0`necho b.two@1.0.0"
+        chmod +x $cli
+      }
+      $result = Update-VSCodeExtension -InstallPath $folder
+      $result.Name | Should -Be 'a.one'
+      $result.PreviousVersion, $result.Version | Should -Be '1.0.0', '2.0.0'
+      (Update-VSCodeExtension -InstallPath $folder).Status | Should -Be 'UpToDate'
+    }
+  }
+}
+
+Describe 'Report' {
+  BeforeAll {
+    function New-Result($Component, $Name, $Status, $Old, $New, $Message) {
+      InModuleScope PowerShellScriptServerUpdate -Parameters @{ a = @{ Component = $Component; Name = $Name; Status = $Status; PreviousVersion = $Old; Version = $New; Message = $Message } } { New-UpdateResult @a }
+    }
+  }
+  It 'is not created when nothing changed' {
+    $items = @((New-Result Git 'Git for Windows' UpToDate 1 1), (New-Result Modules ORCA Skipped))
+    InModuleScope PowerShellScriptServerUpdate -Parameters @{ r = $items } { New-UpdateReport -Result $r } | Should -BeNullOrEmpty
+    InModuleScope PowerShellScriptServerUpdate { New-UpdateReport -Result @() } | Should -BeNullOrEmpty
+  }
+  It 'lists versions, failures and the release notes in between' {
+    Mock Invoke-RestMethod {
+      @(
+        @{ tag_name = 'v7.7.0'; body = 'too new' }
+        @{ tag_name = 'v7.6.2'; body = "### Engine`n- Fix <b>two</b> ([#1](https://example.com/1))`n### SHA256 Hashes`n- secret" }
+        @{ tag_name = 'v7.6.2-rc.1'; prerelease = $true; body = 'preview' }
+        @{ tag_name = 'v7.6.1'; body = '- Fix one' }
+        @{ tag_name = 'v7.6.0'; body = 'already installed' }
+      ) | ForEach-Object { [pscustomobject]$_ }
+    } -ModuleName PowerShellScriptServerUpdate
+    $items = @(
+      (New-Result PowerShell 'PowerShell 7' Updated 7.6.0 7.6.2)
+      (New-Result Modules Microsoft.Graph.Users Updated 2.0.0 2.1.0)
+      (New-Result Modules Microsoft.Graph.Groups Updated 2.0.0 2.1.0)
+      (New-Result Modules ORCA Failed 1.0 2.0 'no <network>')
+    )
+    $report = InModuleScope PowerShellScriptServerUpdate -Parameters @{ r = $items } { New-UpdateReport -Result $r }
+    $report.Subject | Should -BeLike '*: 2 updated, 1 failed'
+    $report.Html | Should -Match '7\.6\.0</td>.*7\.6\.2</td>'
+    $report.Html | Should -Match 'Fix two' # embedded HTML is removed
+    $report.Html | Should -Match 'Fix one'
+    $report.Html | Should -Match '2 modules'
+    $report.Html | Should -Match 'no &lt;network&gt;'
+    $report.Html | Should -Not -Match 'too new|already installed|preview|secret'
+  }
+  It 'is still created when the release notes cannot be loaded' {
+    Mock Invoke-RestMethod { throw 'offline' } -ModuleName PowerShellScriptServerUpdate
+    $items = @(New-Result PowerShell 'PowerShell 7' Updated 7.6.0 7.6.2)
+    $report = InModuleScope PowerShellScriptServerUpdate -Parameters @{ r = $items } { New-UpdateReport -Result $r }
+    $report.Html | Should -Match 'could not be loaded'
+  }
+  It 'takes the notes of gallery modules from every version in between, without repeats' {
+    Mock Find-Module {
+      @{ '1.0.0' = 'old'; '1.1.0' = 'same'; '1.2.0' = 'same'; '2.0.0' = 'new' }.GetEnumerator() | ForEach-Object { [pscustomobject]@{ Version = $_.Key; ReleaseNotes = $_.Value } }
+    } -ModuleName PowerShellScriptServerUpdate
+    $notes = InModuleScope PowerShellScriptServerUpdate { Get-GalleryReleaseNote -Name ORCA -PreviousVersion 1.0.0 -Version 2.0.0 }
+    $notes.Markdown | Should -Be 'new', 'same'
+  }
+  It 'compares Git versions' {
+    InModuleScope PowerShellScriptServerUpdate {
+      Test-VersionInRange 'v2.48.0.windows.2' '2.48.0.1' '2.48.0.2' | Should -BeTrue
+      Test-VersionInRange 'v2.48.0.windows.1' '2.48.0.1' '2.48.0.2' | Should -BeFalse
+      Test-VersionInRange 'v7.6.0' '7.6.0.0' '7.6.1' | Should -BeFalse
+    }
+  }
+}
+
+Describe 'Mail' {
+  BeforeEach {
+    Mock Assert-UpdateEnvironment -ModuleName PowerShellScriptServerUpdate
+    Mock Send-SmtpReport -ModuleName PowerShellScriptServerUpdate
+    Mock Invoke-RestMethod { @() } -ModuleName PowerShellScriptServerUpdate
+    $script:arguments = @{
+      Component = 'Git'; LogPath = Join-Path $TestDrive ([guid]::NewGuid()); DownloadPath = "$TestDrive/dl"; ModulePath = "$TestDrive/mod"; VSCodePath = "$TestDrive/code"
+      MailTo = 'a@example.com'; MailFrom = 'b@example.com'; SmtpServer = 'mail.example.com'
+    }
+  }
+  It 'is sent after an update and the report is saved' {
+    Mock Update-GitForWindows { [pscustomobject]@{ Component = 'Git'; Name = 'Git for Windows'; Status = 'Updated'; PreviousVersion = '1.0.0.1'; Version = '2.0.0.1'; Message = '' } } -ModuleName PowerShellScriptServerUpdate
+    (Update-ScriptServer @arguments).Status | Should -Be 'Updated'
+    Should -Invoke Send-SmtpReport -ModuleName PowerShellScriptServerUpdate -Times 1 -Exactly -ParameterFilter { $Subject -like '*1 updated' -and $To -eq 'a@example.com' }
+    Get-ChildItem $arguments.LogPath -Filter *.html | Should -HaveCount 1
+  }
+  It 'is not sent when everything is up to date' {
+    Mock Update-GitForWindows { [pscustomobject]@{ Component = 'Git'; Name = 'Git for Windows'; Status = 'UpToDate' } } -ModuleName PowerShellScriptServerUpdate
+    Update-ScriptServer @arguments | Out-Null
+    Should -Invoke Send-SmtpReport -ModuleName PowerShellScriptServerUpdate -Times 0 -Exactly
+  }
+  It 'reports a failed mail without hiding the update results' {
+    Mock Update-GitForWindows { [pscustomobject]@{ Component = 'Git'; Name = 'Git for Windows'; Status = 'Updated' } } -ModuleName PowerShellScriptServerUpdate
+    Mock Send-SmtpReport { throw 'refused' } -ModuleName PowerShellScriptServerUpdate
+    (Update-ScriptServer @arguments).Status | Should -Be 'Updated', 'Failed'
+  }
+  It 'rejects incomplete settings before updating: <case>' -ForEach @(
+    @{ case = 'no sender'; change = { $args[0].Remove('MailFrom') } }
+    @{ case = 'no transport'; change = { $args[0].Remove('SmtpServer') } }
+    @{ case = 'no recipient'; change = { $args[0].Remove('MailTo') } }
+    @{ case = 'two transports'; change = { $args[0].GraphTenantId = 'x' } }
+  ) {
+    Mock Update-GitForWindows -ModuleName PowerShellScriptServerUpdate
+    & $change $arguments
+    { Update-ScriptServer @arguments } | Should -Throw
+    Should -Invoke Update-GitForWindows -ModuleName PowerShellScriptServerUpdate -Times 0 -Exactly
+  }
+  It 'delivers through a real SMTP conversation' {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $server = Start-ThreadJob -ArgumentList $listener {
+      param($listener)
+      $client = $listener.AcceptTcpClient()
+      $client.ReceiveTimeout = 10000
+      $reader = [System.IO.StreamReader]::new($client.GetStream())
+      $writer = [System.IO.StreamWriter]::new($client.GetStream())
+      $writer.NewLine = "`r`n"
+      $writer.AutoFlush = $true
+      $writer.WriteLine('220 test')
+      $data = $false
+      while ($null -ne ($line = $reader.ReadLine())) {
+        $line
+        if ($data) { if ($line -eq '.') { $data = $false; $writer.WriteLine('250 ok') }; continue }
+        if ($line -eq 'DATA') { $data = $true; $writer.WriteLine('354 go') }
+        elseif ($line -eq 'QUIT') { $writer.WriteLine('221 bye'); break }
+        else { $writer.WriteLine('250 ok') }
+      }
+      $client.Dispose()
+    }
+    try {
+      # BeforeEach replaces Send-SmtpReport, so the real function is loaded again under another scope.
+      . (Join-Path $PSScriptRoot '../PowerShellScriptServerUpdate/Private/Send-UpdateReport.ps1')
+      & ${function:Send-SmtpReport} -To 'a@example.com', 'c@example.com' -From 'b@example.com' -Subject 'Test' -Html '<p>Hi</p>' -Server '127.0.0.1' -Port $listener.LocalEndpoint.Port
+      $lines = $server | Wait-Job -Timeout 20 | Receive-Job
+    }
+    finally {
+      $listener.Stop()
+      $server | Remove-Job -Force
+    }
+    @($lines -like 'RCPT TO:*').Count | Should -Be 2
+    $lines | Should -Contain 'Subject: Test'
+    ($lines -join "`n") | Should -Match 'text/html'
+  }
+  It 'sends through Microsoft Graph with a correctly signed assertion' {
+    $key = [System.Security.Cryptography.RSA]::Create(2048)
+    $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=test', $key, 'SHA256', [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $global:MailCertificate = $request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddDays(1))
+    $global:MailCalls = [System.Collections.Generic.List[object]]::new()
+    Mock Get-MailCertificate { $global:MailCertificate } -ModuleName PowerShellScriptServerUpdate
+    Mock Invoke-RestMethod { $global:MailCalls.Add(@{ Uri = "$Uri"; Body = $Body; Headers = $Headers }); [pscustomobject]@{ access_token = 'TOKEN' } } -ModuleName PowerShellScriptServerUpdate
+    try {
+      InModuleScope PowerShellScriptServerUpdate { Send-GraphReport -To 'a@example.com' -From 'b@example.com' -Subject 'S' -Html '<p>ü</p>' -TenantId T -ClientId C -CertificateThumbprint X }
+      $parts = $global:MailCalls[0].Body.client_assertion.Split('.')
+      $decode = { param($t) [Convert]::FromBase64String($t.Replace('-', '+').Replace('_', '/').PadRight([math]::Ceiling($t.Length / 4) * 4, '=')) }
+      $key.VerifyData([Text.Encoding]::ASCII.GetBytes("$($parts[0]).$($parts[1])"), (& $decode $parts[2]), 'SHA256', [System.Security.Cryptography.RSASignaturePadding]::Pss) | Should -BeTrue
+      $global:MailCalls[1].Uri | Should -Be 'https://graph.microsoft.com/v1.0/users/b%40example.com/sendMail'
+      $global:MailCalls[1].Headers.Authorization | Should -Be 'Bearer TOKEN'
+      $mail = $global:MailCalls[1].Body | ConvertFrom-Json
+      @($mail.message.toRecipients).Count | Should -Be 1
+      $mail.message.body.content | Should -Be '<p>ü</p>'
+    }
+    finally { Remove-Variable MailCertificate, MailCalls -Scope Global }
   }
 }

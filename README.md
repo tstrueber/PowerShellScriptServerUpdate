@@ -7,7 +7,7 @@ A PowerShell module that keeps a Windows admin workstation or script server up t
 - **Git for Windows**
 - **PowerShell 7**, with winget or from the ZIP package
 
-Requirements: Windows (x64), PowerShell 7.2 or later, administrator rights. VS Code and Git are only updated when they are already installed.
+Requirements: Windows (x64), PowerShell 7.2 or later, administrator rights. Only software and modules that are already installed are updated.
 
 ## Installation
 
@@ -26,9 +26,13 @@ Update-ScriptServer -WhatIf
 # Update everything
 Update-ScriptServer
 
-# Only some components, or your own module list
+# Only one or some parts: PowerShell, Modules, VSCode, Git
+Update-ScriptServer -Component PowerShell
 Update-ScriptServer -Component VSCode, Git
 Update-ScriptServer -Component Modules -ModuleName ExchangeOnlineManagement, MicrosoftTeams
+
+# Also install modules from the list that are missing
+Update-ScriptServer -Component Modules -ModuleName ORCA, ImportExcel -InstallMissing
 
 # Never install certain versions
 Update-ScriptServer -BlockedVersion @{ ExchangeOnlineManagement = '3.10.0' }
@@ -40,7 +44,41 @@ Update-ScriptServer -ProxyUri http://proxy.example.com:8080
 Update-ScriptServer | Where-Object Status -eq Failed
 ```
 
-`Get-Help Update-ScriptServer -Full` describes all parameters. Without `-ModuleName`, missing modules from the default list are **installed**, and older versions of all processed modules are **deleted** from `C:\Program Files\PowerShell\Modules`.
+`Get-Help Update-ScriptServer -Full` describes all parameters. Without `-ModuleName`, the installed modules of a default list for Microsoft 365 administration are updated. Older versions of all processed modules are **deleted** from `C:\Program Files\PowerShell\Modules`.
+
+## Report
+
+When something was updated or failed, the command writes an HTML report next to the log. It lists the old and new version of each item and the release notes of all versions in between. They come from the GitHub releases of PowerShell, Git, VS Code and Microsoft Graph, and from the PowerShell Gallery for other modules. VS Code extensions only get a link to their changelog.
+
+Add the mail parameters to send the report as well. Nothing is sent when everything was up to date.
+
+**SMTP server**
+
+```powershell
+Update-ScriptServer -MailTo admin@example.com -MailFrom server@example.com -SmtpServer mail.example.com
+```
+
+`-SmtpPort`, `-SmtpUseTls` and `-SmtpCredential` are optional. Exchange Online is [retiring user name and password for SMTP](https://learn.microsoft.com/exchange/clients-and-mobile-in-exchange-online/deprecation-of-basic-authentication-exchange-online), so use Microsoft Graph for Microsoft 365 mailboxes.
+
+**Microsoft Graph**
+
+```powershell
+Update-ScriptServer -MailTo admin@example.com -MailFrom server@example.com -GraphTenantId <tenant> -GraphClientId <app> -GraphCertificateThumbprint <thumbprint>
+```
+
+1. Create an app registration in Microsoft Entra ID and upload the public key of a certificate.
+2. Install the certificate with its private key in the personal store of the computer.
+3. Allow the app to send mail. Use [RBAC for Applications](https://learn.microsoft.com/exchange/permissions-exo/application-rbac) with the role `Application Mail.Send`, limited to the sender mailbox. The Graph permission `Mail.Send` also works, but lets the app send as every user.
+
+A PowerShell update from the ZIP package is finished after the session ends. The report therefore lists it as started, and the result is in the install log.
+
+## Structure
+
+| Folder | Content |
+| --- | --- |
+| `Public` | The commands `Update-ScriptServer` and `Test-PowerShellUpdate` |
+| `Private` | One file per component (`Update-PowerShellCore`, `Update-GalleryModule`, `Update-VSCode`, `Update-GitForWindows`), the report, and helpers |
+| `Scripts` | `Install-PowerShellZip.ps1`, the separate script that replaces PowerShell after the session has ended |
 
 ## Safety checks
 

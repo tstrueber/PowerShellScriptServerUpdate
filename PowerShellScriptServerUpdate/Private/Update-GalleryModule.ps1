@@ -7,7 +7,8 @@ function Update-GalleryModule {
     [Parameter(Mandatory)][string[]]$ModuleName,
     [Parameter(Mandatory)][hashtable]$BlockedVersion,
     [Parameter(Mandatory)][string]$ModulePath,
-    [Parameter(Mandatory)][string]$TempPath
+    [Parameter(Mandatory)][string]$TempPath,
+    [switch]$InstallMissing
   )
 
   Write-Host ("Starting up and preparing to process these modules: {0}" -f ($ModuleName -join ", ")) -ForegroundColor Yellow
@@ -20,14 +21,21 @@ function Update-GalleryModule {
   }
 
   try {
-    $modulesToCheck = Resolve-ModuleList -ModuleName $ModuleName -ModulePath $ModulePath
+    $modulesToCheck = @(Resolve-ModuleList -ModuleName $ModuleName -ModulePath $ModulePath -InstallMissing:$InstallMissing)
     Write-Host ("{0} modules (including Microsoft Graph sub-modules) will be checked." -f $modulesToCheck.Count) -ForegroundColor Yellow
 
     Write-Host ""
     Write-Host "######### Check and update all modules to make sure that we're at the latest version" -ForegroundColor Cyan
-    foreach ($name in $modulesToCheck) {
-      $blocked = @(Get-BlockedVersionsForModule -ModuleName $name -BlockedVersionMap $BlockedVersion)
-      Update-SingleGalleryModule -ModuleName $name -BlockedVersions $blocked -ModulePath $ModulePath -TempPath $TempPath
+    foreach ($module in $modulesToCheck) {
+      if (-not $module.Process) {
+        if ($module.Listed) {
+          Write-Host "$($module.Name) is not installed. Skipping it."
+          New-UpdateResult -Component Modules -Name $module.Name -Status Skipped -Message 'Not installed. Use -InstallMissing to install it.'
+        }
+        continue
+      }
+      $blocked = @(Get-BlockedVersionsForModule -ModuleName $module.Name -BlockedVersionMap $BlockedVersion)
+      Update-SingleGalleryModule -ModuleName $module.Name -BlockedVersions $blocked -ModulePath $ModulePath -TempPath $TempPath
     }
 
     Write-Host ""
@@ -35,10 +43,10 @@ function Update-GalleryModule {
     # Get-InstalledModule only lists modules installed via Install-Module. Modules here are deployed via
     # Save-Module, so the Graph sub-modules are discovered via Get-Module -ListAvailable instead.
     $graphModules = @()
-    if ($modulesToCheck -like 'Microsoft.Graph*') {
+    if ($modulesToCheck.Name -like 'Microsoft.Graph*') {
       $graphModules = @(Get-Module -Name "Microsoft.Graph*" -ListAvailable -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name -Unique)
     }
-    foreach ($name in (@($modulesToCheck) + $graphModules | Sort-Object -Unique)) {
+    foreach ($name in (@($modulesToCheck.Name) + $graphModules | Sort-Object -Unique)) {
       $blocked = @(Get-BlockedVersionsForModule -ModuleName $name -BlockedVersionMap $BlockedVersion)
       Remove-OldModuleVersion -ModuleName $name -BlockedVersions $blocked -ModulePath $ModulePath
     }
@@ -51,21 +59,32 @@ function Update-GalleryModule {
 }
 
 function Resolve-ModuleList {
-  # Expands the Microsoft Graph meta modules into their sub-modules. The sub-modules come before their
-  # meta module, so each of them is checked and updated individually.
-  param([string[]]$ModuleName, [string]$ModulePath)
-  $list = [System.Collections.Generic.List[string]]::new()
+  # Returns the modules to check. Process is false for modules that are not installed and must not be installed.
+  # The Microsoft Graph meta modules are expanded into their sub-modules. The sub-modules come before their meta
+  # module, so each of them is checked and updated individually.
+  param([string[]]$ModuleName, [string]$ModulePath, [switch]$InstallMissing)
   $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
   foreach ($name in $ModuleName) {
+    $process = $InstallMissing -or (Test-ModuleInstalled -Name $name)
     if ($name -in 'Microsoft.Graph', 'Microsoft.Graph.Beta') {
-      Write-Host "Resolving sub-modules of $name..."
-      foreach ($subModule in (Get-GraphSubModuleNames -MetaModuleName $name -ManagedModulePath $ModulePath)) {
-        if ($seen.Add($subModule)) { $list.Add($subModule) }
+      $localSubModules = @(Get-Module -Name "$name.*" -ListAvailable -ErrorAction SilentlyContinue | Where-Object { $name -ne 'Microsoft.Graph' -or $_.Name -notlike 'Microsoft.Graph.Beta*' })
+      if ($process -or $localSubModules.Count -gt 0) {
+        Write-Host "Resolving sub-modules of $name..."
+        foreach ($subModule in (Get-GraphSubModuleNames -MetaModuleName $name -ManagedModulePath $ModulePath)) {
+          if (-not $seen.Add($subModule)) { continue }
+          # An installed meta module needs all sub-modules, including those that are new in the latest version.
+          [pscustomobject]@{ Name = $subModule; Process = $process -or $localSubModules.Name -contains $subModule; Listed = $false }
+        }
       }
     }
-    if ($seen.Add($name)) { $list.Add($name) }
+    if ($seen.Add($name)) { [pscustomobject]@{ Name = $name; Process = $process; Listed = $true } }
   }
-  return $list.ToArray()
+}
+
+function Test-ModuleInstalled {
+  param([string]$Name)
+  return [bool](Get-Module -Name $Name -ListAvailable -ErrorAction SilentlyContinue)
 }
 
 function Update-SingleGalleryModule {

@@ -68,6 +68,10 @@ function Update-PowerShellWithWinget {
       return New-UpdateResult @result -Status UpToDate -Version $PSVersionTable.PSVersion
     }
 
+    # The table row reads: name, id, installed version, available version, source
+    if ($available.Output -match 'Microsoft\.PowerShell\s+(?:<\s*)?\d\S*\s+(?<new>\d+(\.\d+){1,3})') {
+      $result.Version = $Matches.new -replace '^(\d+\.\d+\.\d+)\.0$', '$1'
+    }
     if (-not $PSCmdlet.ShouldProcess('PowerShell 7', 'Upgrade with winget')) {
       return New-UpdateResult @result -Status WhatIf
     }
@@ -103,6 +107,10 @@ function Update-PowerShellWithZip {
 
   $result.Version = $remoteText
   $targetPath = "$env:ProgramFiles\PowerShell\7"
+  if (-not (Test-Path -LiteralPath (Join-Path -Path $targetPath -ChildPath 'pwsh.exe'))) {
+    Write-Host "PowerShell is not installed in $targetPath. Skipping the ZIP update." -ForegroundColor Yellow
+    return New-UpdateResult @result -Status Skipped -Message "Not installed in $targetPath."
+  }
   Write-Host "Newer version found on GitHub: $remoteText (local version: $localVersion). Target folder: $targetPath"
   if (-not $PSCmdlet.ShouldProcess($targetPath, "Replace with PowerShell $remoteText from ZIP")) {
     return New-UpdateResult @result -Status WhatIf

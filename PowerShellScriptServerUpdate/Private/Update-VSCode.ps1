@@ -95,12 +95,29 @@ function Update-VSCodeExtension {
     return New-UpdateResult @result -Status WhatIf
   }
 
-  Write-Host "Current VS Code extension versions:"
-  & $cli --list-extensions --show-versions | Out-Host
   Write-Host "Starting VS Code extension update (a DeprecationWarning can be safely ignored)..."
+  $before = ConvertTo-ExtensionTable (& $cli --list-extensions --show-versions)
   & $cli --update-extensions | Out-Host
   if ($LASTEXITCODE -ne 0) {
     return New-UpdateResult @result -Status Failed -Message "code --update-extensions exited with code $LASTEXITCODE."
   }
-  New-UpdateResult @result -Status Updated -Message 'Extension update ran, see the log for details.'
+  $after = ConvertTo-ExtensionTable (& $cli --list-extensions --show-versions)
+
+  $updated = @($after.Keys | Where-Object { $before.ContainsKey($_) -and $before[$_] -ne $after[$_] } | Sort-Object)
+  foreach ($id in $updated) {
+    New-UpdateResult -Component VSCode -Name $id -Status Updated -PreviousVersion $before[$id] -Version $after[$id] -Message 'VS Code extension'
+  }
+  if ($updated.Count -eq 0) {
+    New-UpdateResult @result -Status UpToDate -Message "$($after.Count) extensions installed."
+  }
+}
+
+function ConvertTo-ExtensionTable {
+  # Turns lines like "ms-vscode.powershell@2025.4.0" into a table of id and version.
+  param([string[]]$Line)
+  $table = @{}
+  foreach ($entry in $Line) {
+    if ($entry -match '^(?<id>[\w-]+\.[\w.-]+)@(?<version>\S+)$') { $table[$Matches.id] = $Matches.version }
+  }
+  return $table
 }
