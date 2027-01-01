@@ -58,6 +58,13 @@ Describe 'Update-ScriptServer' {
 }
 
 Describe 'Gallery modules' {
+  BeforeAll {
+    # Pester cannot evaluate the dynamic parameters of the real Set-PSRepository, so the mock replaces a plain function.
+    InModuleScope PowerShellScriptServerUpdate { function script:Set-PSRepository { param($Name, $InstallationPolicy) } }
+  }
+  AfterAll {
+    InModuleScope PowerShellScriptServerUpdate { Remove-Item function:script:Set-PSRepository }
+  }
   BeforeEach {
     $script:root = Join-Path $TestDrive ([guid]::NewGuid())
     New-Item $root -ItemType Directory | Out-Null
@@ -65,7 +72,7 @@ Describe 'Gallery modules' {
     $env:PSModulePath = $root + [System.IO.Path]::PathSeparator + $env:PSModulePath
     $script:arguments = @{ ModuleName = 'FakeMod'; BlockedVersion = @{ FakeMod = @('3.0.0') }; ModulePath = $root; TempPath = "$TestDrive/tmp" }
 
-    Mock Get-PSRepository { [pscustomobject]@{ Name = 'PSGallery'; SourceLocation = 'https://www.powershellgallery.com/api/v2'; InstallationPolicy = 'Untrusted' } } -ModuleName PowerShellScriptServerUpdate
+    Mock Get-PSRepository { [pscustomobject]@{ InstallationPolicy = 'Untrusted' } } -ModuleName PowerShellScriptServerUpdate
     Mock Set-PSRepository -ModuleName PowerShellScriptServerUpdate
     Mock Find-Module { '1.0.0', '2.0.0', '3.0.0' | ForEach-Object { [pscustomobject]@{ Version = $_ } } } -ModuleName PowerShellScriptServerUpdate
     Mock Save-Module {
