@@ -118,18 +118,18 @@ function Update-ScriptServer {
     }
 
     # Fixed order: PowerShell comes last because its update affects the running session.
-    $steps = [ordered]@{
-      Modules    = {
-        Update-GalleryModule -ModuleName $ModuleName -BlockedVersion $BlockedVersion -ModulePath $ModulePath -TempPath (Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'PowerShellScriptServerUpdate')
-      }
-      VSCode     = { Update-VSCode -InstallPath $VSCodePath -DownloadPath $DownloadPath -Proxy $proxy }
-      Git        = { Update-GitForWindows -DownloadPath $DownloadPath -LogPath $LogPath -Proxy $proxy }
-      PowerShell = { Update-PowerShellCore -DownloadPath $DownloadPath -LogPath $LogPath -UseZip:$UsePowerShellZip -Proxy $proxy }
-    }
-    foreach ($name in $steps.Keys) {
+    foreach ($name in 'Modules', 'VSCode', 'Git', 'PowerShell') {
       if ($Component -notcontains $name) { continue }
       try {
-        & $steps[$name]
+        switch ($name) {
+          'Modules' {
+            $moduleTemp = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'PowerShellScriptServerUpdate'
+            Update-GalleryModule -ModuleName $ModuleName -BlockedVersion $BlockedVersion -ModulePath $ModulePath -TempPath $moduleTemp
+          }
+          'VSCode' { Update-VSCode -InstallPath $VSCodePath -DownloadPath $DownloadPath -Proxy $proxy }
+          'Git' { Update-GitForWindows -DownloadPath $DownloadPath -LogPath $LogPath -Proxy $proxy }
+          'PowerShell' { Update-PowerShellCore -DownloadPath $DownloadPath -LogPath $LogPath -UseZip:$UsePowerShellZip -Proxy $proxy }
+        }
       }
       catch {
         # One failing component must not stop the others.
