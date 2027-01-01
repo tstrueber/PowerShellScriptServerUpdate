@@ -197,12 +197,12 @@ function Update-ScriptServer {
           'VSCode' { Update-VSCode -InstallPath $VSCodePath -DownloadPath $DownloadPath -Proxy $proxy }
           'Git' { Update-GitForWindows -DownloadPath $DownloadPath -LogPath $LogPath -Proxy $proxy }
           'PowerShell' { Update-PowerShellCore -DownloadPath $DownloadPath -LogPath $LogPath -UseZip:$UsePowerShellZip -Proxy $proxy }
-        }) | Tee-ResultList -List $results
+        }) | Add-ResultToList -List $results
       }
       catch {
         # One failing component must not stop the others.
         Write-Host "$name update failed. Error: $PSItem" -ForegroundColor Red
-        New-UpdateResult -Component $name -Name $name -Status Failed -Message "$PSItem" | Tee-ResultList -List $results
+        New-UpdateResult -Component $name -Name $name -Status Failed -Message "$PSItem" | Add-ResultToList -List $results
       }
     }
 

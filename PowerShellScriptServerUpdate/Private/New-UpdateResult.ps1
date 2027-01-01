@@ -18,7 +18,7 @@ function New-UpdateResult {
   }
 }
 
-filter Tee-ResultList {
+filter Add-ResultToList {
   # Collects the results for the report and passes them on at once.
   param([System.Collections.Generic.List[psobject]]$List)
   if ($null -ne $_) {

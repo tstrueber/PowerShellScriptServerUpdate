@@ -58,7 +58,8 @@ function Test-VersionInRange {
 function Get-GitHubReleaseNote {
   param([string]$Repository, [string]$PreviousVersion, [string]$Version)
   $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases?per_page=100" -TimeoutSec 60 -ErrorAction Stop
-  foreach ($release in $releases) {
+  # GitHub sorts by date, which mixes releases of parallel version lines.
+  foreach ($release in $releases | Sort-Object { ConvertTo-ComparableVersion $_.tag_name } -Descending) {
     if ($release.draft -or $release.prerelease) { continue }
     if (Test-VersionInRange -Candidate $release.tag_name -PreviousVersion $PreviousVersion -Version $Version) {
       [pscustomobject]@{ Version = $release.tag_name -replace '^v', ''; Markdown = [string]$release.body }
@@ -69,7 +70,8 @@ function Get-GitHubReleaseNote {
 function Get-GalleryReleaseNote {
   param([string]$Name, [string]$PreviousVersion, [string]$Version)
   $seen = [System.Collections.Generic.HashSet[string]]::new()
-  $releases = Find-Module -Name $Name -Repository PSGallery -MinimumVersion $PreviousVersion -MaximumVersion $Version -AllVersions -ErrorAction Stop
+  # -AllVersions cannot be combined with -MinimumVersion or -MaximumVersion.
+  $releases = Find-Module -Name $Name -Repository PSGallery -AllVersions -ErrorAction Stop
   foreach ($release in $releases | Sort-Object { ConvertTo-ComparableVersion $_.Version } -Descending) {
     if (-not (Test-VersionInRange -Candidate $release.Version -PreviousVersion $PreviousVersion -Version $Version)) { continue }
     # Many modules repeat the same text in every version.

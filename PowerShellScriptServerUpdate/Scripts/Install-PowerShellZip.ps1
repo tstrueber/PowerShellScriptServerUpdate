@@ -44,7 +44,7 @@ function Stop-LockingProcess {
         }
       }
     }
-    catch { }  # access denied for protected/system processes
+    catch { $isLocking = $false }  # access denied for protected/system processes
     if ($isLocking) {
       Write-Host ('Stopping process {0} (PID {1}) which locks files in {2}' -f $proc.ProcessName, $proc.Id, $Path)
       Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue

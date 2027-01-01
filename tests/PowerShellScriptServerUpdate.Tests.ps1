@@ -69,7 +69,8 @@ Describe 'Gallery modules' {
     $script:root = Join-Path $TestDrive ([guid]::NewGuid())
     New-Item $root -ItemType Directory | Out-Null
     $script:oldPath = $env:PSModulePath
-    $env:PSModulePath = $root + [System.IO.Path]::PathSeparator + $env:PSModulePath
+    # Without the other module folders, because the computer may have Microsoft.Graph installed.
+    $env:PSModulePath = $root + [System.IO.Path]::PathSeparator + (Join-Path $PSHOME 'Modules')
     $script:arguments = @{ InstallMissing = $true; ModuleName = 'FakeMod'; BlockedVersion = @{ FakeMod = @('3.0.0') }; ModulePath = $root; TempPath = "$TestDrive/tmp" }
 
     Mock Get-PSRepository { [pscustomobject]@{ InstallationPolicy = 'Untrusted' } } -ModuleName PowerShellScriptServerUpdate
@@ -376,6 +377,7 @@ Describe 'Report' {
   }
   It 'takes the notes of gallery modules from every version in between, without repeats' {
     Mock Find-Module {
+      if ($AllVersions -and ($MinimumVersion -or $MaximumVersion)) { throw 'The real command rejects this combination.' }
       @{ '1.0.0' = 'old'; '1.1.0' = 'same'; '1.2.0' = 'same'; '2.0.0' = 'new' }.GetEnumerator() | ForEach-Object { [pscustomobject]@{ Version = $_.Key; ReleaseNotes = $_.Value } }
     } -ModuleName PowerShellScriptServerUpdate
     $notes = InModuleScope PowerShellScriptServerUpdate { Get-GalleryReleaseNote -Name ORCA -PreviousVersion 1.0.0 -Version 2.0.0 }
