@@ -15,23 +15,20 @@ function Assert-MailSetting {
 
 function Send-SmtpReport {
   param([string[]]$To, [string]$From, [string]$Subject, [string]$Html, [string]$Server, [int]$Port, [switch]$UseTls, [pscredential]$Credential)
-  $message = [System.Net.Mail.MailMessage]::new()
-  $client = [System.Net.Mail.SmtpClient]::new($Server, $Port)
-  try {
-    $message.From = $From
-    foreach ($address in $To) { $message.To.Add($address) }
-    $message.Subject = $Subject
-    $message.Body = $Html
-    $message.IsBodyHtml = $true
-    $message.SubjectEncoding = $message.BodyEncoding = [System.Text.Encoding]::UTF8
-    $client.EnableSsl = $UseTls
-    if ($Credential) { $client.Credentials = $Credential.GetNetworkCredential() }
-    $client.Send($message)
+  $mail = @{
+    To         = $To
+    From       = $From
+    Subject    = $Subject
+    Body       = $Html
+    BodyAsHtml = $true
+    Encoding   = 'utf8'
+    SmtpServer = $Server
+    Port       = $Port
+    UseSsl     = $UseTls
   }
-  finally {
-    $client.Dispose()
-    $message.Dispose()
-  }
+  if ($Credential) { $mail.Credential = $Credential }
+  # PowerShell 7 warns on every call that Send-MailMessage is obsolete.
+  Send-MailMessage @mail -WarningAction SilentlyContinue -ErrorAction Stop
 }
 
 function Send-GraphReport {

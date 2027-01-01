@@ -58,7 +58,7 @@ Add the mail parameters to send the report as well. Nothing is sent when everyth
 Update-ScriptServer -MailTo admin@example.com -MailFrom server@example.com -SmtpServer mail.example.com
 ```
 
-`-SmtpPort`, `-SmtpUseTls` and `-SmtpCredential` are optional. Exchange Online is [retiring user name and password for SMTP](https://learn.microsoft.com/exchange/clients-and-mobile-in-exchange-online/deprecation-of-basic-authentication-exchange-online), so use Microsoft Graph for Microsoft 365 mailboxes.
+The mail is sent with `Send-MailMessage`. `-SmtpPort`, `-SmtpUseTls` and `-SmtpCredential` are optional. Exchange Online is [retiring user name and password for SMTP](https://learn.microsoft.com/exchange/clients-and-mobile-in-exchange-online/deprecation-of-basic-authentication-exchange-online), so use Microsoft Graph for Microsoft 365 mailboxes.
 
 **Microsoft Graph**
 

@@ -454,7 +454,7 @@ Describe 'Mail' {
     try {
       # BeforeEach replaces Send-SmtpReport, so the real function is loaded again under another scope.
       . (Join-Path $PSScriptRoot '../PowerShellScriptServerUpdate/Private/Send-UpdateReport.ps1')
-      & ${function:Send-SmtpReport} -To 'a@example.com', 'c@example.com' -From 'b@example.com' -Subject 'Test' -Html '<p>Hi</p>' -Server '127.0.0.1' -Port $listener.LocalEndpoint.Port
+      & ${function:Send-SmtpReport} -To 'a@example.com', 'c@example.com' -From 'b@example.com' -Subject 'Test' -Html '<p>Grüße</p>' -Server '127.0.0.1' -Port $listener.LocalEndpoint.Port
       $lines = $server | Wait-Job -Timeout 20 | Receive-Job
     }
     finally {
@@ -463,7 +463,9 @@ Describe 'Mail' {
     }
     @($lines -like 'RCPT TO:*').Count | Should -Be 2
     $lines | Should -Contain 'Subject: Test'
-    ($lines -join "`n") | Should -Match 'text/html'
+    $mail = $lines -join "`n"
+    $mail | Should -Match 'text/html; charset=utf-8'
+    $mail | Should -Match '<p>Gr=C3=BC=C3=9Fe</p>' # UTF-8, quoted-printable
   }
   It 'sends through Microsoft Graph with a correctly signed assertion' {
     $key = [System.Security.Cryptography.RSA]::Create(2048)
