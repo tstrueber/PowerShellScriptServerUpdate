@@ -35,6 +35,8 @@ function Restore-SessionProxy {
   [System.Net.Http.HttpClient]::DefaultProxy = $State.HttpClient
   [System.Net.WebRequest]::DefaultWebProxy = $State.WebRequest
   foreach ($name in 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY') {
-    [Environment]::SetEnvironmentVariable($name, $State[$name])
+    # PowerShell would turn $null into an empty string, which sets the variable instead of removing it.
+    $value = if ($null -eq $State[$name]) { [NullString]::Value } else { $State[$name] }
+    [Environment]::SetEnvironmentVariable($name, $value)
   }
 }

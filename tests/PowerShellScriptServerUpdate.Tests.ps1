@@ -65,7 +65,7 @@ Describe 'Gallery modules' {
     $env:PSModulePath = $root + [System.IO.Path]::PathSeparator + $env:PSModulePath
     $script:arguments = @{ ModuleName = 'FakeMod'; BlockedVersion = @{ FakeMod = @('3.0.0') }; ModulePath = $root; TempPath = "$TestDrive/tmp" }
 
-    Mock Get-PSRepository { [pscustomobject]@{ InstallationPolicy = 'Untrusted' } } -ModuleName PowerShellScriptServerUpdate
+    Mock Get-PSRepository { [pscustomobject]@{ Name = 'PSGallery'; SourceLocation = 'https://www.powershellgallery.com/api/v2'; InstallationPolicy = 'Untrusted' } } -ModuleName PowerShellScriptServerUpdate
     Mock Set-PSRepository -ModuleName PowerShellScriptServerUpdate
     Mock Find-Module { '1.0.0', '2.0.0', '3.0.0' | ForEach-Object { [pscustomobject]@{ Version = $_ } } } -ModuleName PowerShellScriptServerUpdate
     Mock Save-Module {
