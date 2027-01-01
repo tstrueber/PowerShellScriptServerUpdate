@@ -1,0 +1,24 @@
+name: Publish to the PowerShell Gallery
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+  publish:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish
+        shell: pwsh
+        env:
+          API_KEY: ${{ secrets.PSGALLERY_API_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Import-PowerShellDataFile ./PowerShellScriptServerUpdate/PowerShellScriptServerUpdate.psd1).ModuleVersion
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match ModuleVersion $version." }
+          if (-not $env:API_KEY) { throw 'The secret PSGALLERY_API_KEY is missing.' }
+          Publish-PSResource -Path ./PowerShellScriptServerUpdate -Repository PSGallery -ApiKey $env:API_KEY
