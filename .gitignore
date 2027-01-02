@@ -1,0 +1,6 @@
+testResults.xml
+coverage.xml
+LOG/
+sample-report.html
+# Personal settings, see config.example.json
+config.json
