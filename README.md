@@ -46,6 +46,38 @@ Update-ScriptServer | Where-Object Status -eq Failed
 
 `Get-Help Update-ScriptServer -Full` describes all parameters. Without `-ModuleName`, the installed modules of a default list for Microsoft 365 administration are updated. Older versions of all processed modules are **deleted** from `C:\Program Files\PowerShell\Modules`.
 
+## Configuration file
+
+Settings that differ from computer to computer belong in a `config.json`. The command loads `C:\Program Files\PowerShellScriptServerUpdate\config.json` when it exists. Updates never touch this file. Start with a copy of [config.example.json](PowerShellScriptServerUpdate/config.example.json), which contains all settings with their default values:
+
+```powershell
+$folder = "$env:ProgramFiles\PowerShellScriptServerUpdate"
+New-Item $folder -ItemType Directory -Force
+Copy-Item "$((Get-Module PowerShellScriptServerUpdate -ListAvailable)[0].ModuleBase)\config.example.json" "$folder\config.json"
+notepad "$folder\config.json"
+```
+
+The keys are the parameter names of `Update-ScriptServer`. You only need the ones you want to change:
+
+```json
+{
+  "ModuleName": ["ExchangeOnlineManagement", "MicrosoftTeams"],
+  "BlockedVersion": { "ExchangeOnlineManagement": ["3.10.0"] },
+  "ProxyUri": "http://proxy.example.com:8080",
+  "LogPath": "D:\\Logs\\Updates",
+  "MailTo": ["admin@example.com"],
+  "MailFrom": "server@example.com",
+  "SmtpServer": "mail.example.com"
+}
+```
+
+- Parameters on the command line win over the file. `Update-ScriptServer -Component Git` only updates Git, with the proxy and mail settings from the file.
+- `-ConfigPath D:\Config\server01.json` uses another file, and `-ConfigPath ''` ignores the default file.
+- Write backslashes twice. Paths can contain variables such as `%ProgramFiles%`.
+- Empty values (`""`) use the default. Unknown settings stop the command before anything is updated.
+- Keep the file where only administrators can write, because it controls what runs with administrator rights.
+- Passwords do not belong in the file. If the SMTP server needs a login, run `Get-Credential | Export-Clixml C:\...\smtp.xml` with the account that runs the updates, and set `SmtpCredential` to that path. Only this account can read it, and only on this computer.
+
 ## Report
 
 When something was updated or failed, the command writes an HTML report next to the log. It lists the old and new version of each item and the release notes of all versions in between. They come from the GitHub releases of PowerShell, Git, VS Code and Microsoft Graph, and from the PowerShell Gallery for other modules. VS Code extensions only get a link to their changelog.
@@ -105,6 +137,7 @@ A PowerShell update from the ZIP package is finished after the session ends. The
 | `-PostPowerShellUpdateCheck -ExpectedPowerShellVersion 7.6.1` | `Test-PowerShellUpdate 7.6.1` |
 | `$O365Modules` | `-ModuleName` |
 | `$ModuleVersionBlockList` | `-BlockedVersion` |
+| Settings at the top of the script | `config.json` |
 | `$useProxy`, `$proxyUrl`, `$proxyPort` | `-ProxyUri` |
 
 ## Publishing a release

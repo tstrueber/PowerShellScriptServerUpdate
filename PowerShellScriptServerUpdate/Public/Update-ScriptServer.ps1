@@ -12,6 +12,8 @@ function Update-ScriptServer {
   The command returns one object per processed item and writes a transcript to -LogPath. When something was updated
   or failed, it also writes an HTML report with the old and new versions and the release notes in between.
 
+  Settings can be stored in a configuration file, see -ConfigPath. Parameters on the command line win over the file.
+
   .PARAMETER Component
   What to update: Modules, VSCode, Git, PowerShell. Default: all of them.
 
@@ -76,6 +78,11 @@ function Update-ScriptServer {
   Sends the report with Microsoft Graph: thumbprint of the certificate of the app registration. The certificate must be
   in the personal store of the computer or of the current account.
 
+  .PARAMETER ConfigPath
+  A JSON file with the settings of this computer. Its keys are the names of the other parameters. The default file is
+  used when it exists. Use an empty string to ignore it. Keep the file in a folder that only administrators can write
+  to. In the file, SmtpCredential is the path of a file created with Get-Credential | Export-Clixml.
+
   .EXAMPLE
   Update-ScriptServer
 
@@ -97,6 +104,11 @@ function Update-ScriptServer {
   Updates everything and mails a report when something changed.
 
   .EXAMPLE
+  Update-ScriptServer -ConfigPath D:\Config\server01.json
+
+  Uses the settings from this file instead of the default file.
+
+  .EXAMPLE
   Update-ScriptServer -WhatIf
 
   Shows what would be updated without changing anything.
@@ -113,6 +125,7 @@ function Update-ScriptServer {
   [OutputType('PowerShellScriptServerUpdate.Result')]
   param(
     [Parameter(Position = 0)]
+    [ValidateNotNullOrEmpty()]
     [ValidateSet('Modules', 'VSCode', 'Git', 'PowerShell')]
     [string[]]$Component = @('Modules', 'VSCode', 'Git', 'PowerShell'),
 
@@ -160,8 +173,21 @@ function Update-ScriptServer {
 
     [string]$GraphClientId,
 
-    [string]$GraphCertificateThumbprint
+    [string]$GraphCertificateThumbprint,
+
+    [string]$ConfigPath = "$env:ProgramFiles\PowerShellScriptServerUpdate\config.json"
   )
+
+  if ($ConfigPath -and ($PSBoundParameters.ContainsKey('ConfigPath') -or (Test-Path -LiteralPath $ConfigPath))) {
+    $common = [System.Management.Automation.PSCmdlet]::CommonParameters + [System.Management.Automation.PSCmdlet]::OptionalCommonParameters + 'ConfigPath'
+    $settings = Read-UpdateConfig -Path $ConfigPath -AllowedName ($MyInvocation.MyCommand.Parameters.Keys | Where-Object { $common -notcontains $_ })
+    foreach ($name in $PSBoundParameters.Keys) { $settings[$name] = $PSBoundParameters[$name] }
+    # Calling the command again lets PowerShell validate the values from the file like normal parameters.
+    $settings.ConfigPath = ''
+    Write-Host "Configuration: $ConfigPath"
+    Update-ScriptServer @settings
+    return
+  }
 
   Assert-UpdateEnvironment
   Assert-MailSetting -MailTo $MailTo -MailFrom $MailFrom -SmtpServer $SmtpServer -GraphTenantId $GraphTenantId -GraphClientId $GraphClientId -GraphCertificateThumbprint $GraphCertificateThumbprint
@@ -232,6 +258,6 @@ function Update-ScriptServer {
   finally {
     if ($proxyState) { Restore-SessionProxy -State $proxyState }
     Write-Host "Log: $transcript"
-    Stop-Transcript | Out-Null
+    Stop-Transcript -WhatIf:$false -Confirm:$false | Out-Null
   }
 }

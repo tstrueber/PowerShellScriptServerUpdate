@@ -5,6 +5,7 @@
 First version as a PowerShell module, based on `Update-PS_Modules_VSCode.ps1` 2.7. The script's history is kept in this repository.
 
 - Settings are parameters. Editing the file is no longer needed.
+- Settings can also be stored in a `config.json`, which updates never overwrite. `config.example.json` is the template.
 - `-WhatIf` shows what would be updated.
 - The command returns one result object per item, with a status such as `Updated`, `UpToDate` or `Failed`.
 - A failed winget check, or a PowerShell installation that winget does not manage, is reported as `Failed`. The script reported "No newer PowerShell version found".

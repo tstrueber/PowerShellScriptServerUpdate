@@ -1,0 +1,37 @@
+{
+  "Component": ["Modules", "VSCode", "Git", "PowerShell"],
+  "ModuleName": [
+    "PackageManagement",
+    "AIPService",
+    "MicrosoftTeams",
+    "Microsoft.Graph",
+    "Microsoft.Graph.Beta",
+    "ExchangeOnlineManagement",
+    "Microsoft.Online.Sharepoint.PowerShell",
+    "ORCA",
+    "Pnp.PowerShell",
+    "MSCommerce",
+    "MSAL.PS",
+    "WhiteboardAdmin",
+    "ImportExcel"
+  ],
+  "InstallMissing": false,
+  "BlockedVersion": {
+    "ExchangeOnlineManagement": ["3.10.0"]
+  },
+  "UsePowerShellZip": false,
+  "ProxyUri": "",
+  "ModulePath": "%ProgramFiles%\\PowerShell\\Modules",
+  "VSCodePath": "%ProgramFiles%\\Microsoft VS Code",
+  "LogPath": "%ProgramData%\\PowerShellScriptServerUpdate\\Logs",
+  "DownloadPath": "%ProgramFiles%\\PowerShellScriptServerUpdate\\Downloads",
+  "MailTo": [],
+  "MailFrom": "",
+  "SmtpServer": "",
+  "SmtpPort": 25,
+  "SmtpUseTls": false,
+  "SmtpCredential": "",
+  "GraphTenantId": "",
+  "GraphClientId": "",
+  "GraphCertificateThumbprint": ""
+}

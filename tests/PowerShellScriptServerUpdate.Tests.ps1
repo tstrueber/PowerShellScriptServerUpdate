@@ -57,6 +57,80 @@ Describe 'Update-ScriptServer' {
   }
 }
 
+Describe 'Configuration file' {
+  BeforeEach {
+    Mock Assert-UpdateEnvironment -ModuleName PowerShellScriptServerUpdate
+    Mock Update-GalleryModule { $global:Seen = @{} + $PesterBoundParameters } -ModuleName PowerShellScriptServerUpdate
+    Mock Update-GitForWindows { $global:Seen = @{ LogPath = $LogPath; Proxy = "$($Proxy.Address)" } } -ModuleName PowerShellScriptServerUpdate
+    $global:Seen = $null
+    $script:file = Join-Path $TestDrive 'config.json'
+    $script:paths = @{ LogPath = "$TestDrive/log"; DownloadPath = "$TestDrive/dl"; ModulePath = "$TestDrive/mod" }
+  }
+  AfterAll { Remove-Variable Seen -Scope Global }
+
+  It 'provides the settings, and the command line wins' {
+    $env:UPDATE_TEST = "$TestDrive"
+    Set-Content $file '{ "Component": ["Modules"], "ModuleName": ["A", "B"], "InstallMissing": true, "LogPath": "%UPDATE_TEST%/fromfile", "ModulePath": "wrong",
+      "BlockedVersion": { "exchangeonlinemanagement": ["3.10"] } }'
+    Update-ScriptServer -ConfigPath $file -ModulePath "$TestDrive/mod" -DownloadPath "$TestDrive/dl" -InstallMissing:$false
+    Remove-Item Env:UPDATE_TEST
+    $Seen.ModuleName | Should -Be 'A', 'B'
+    $Seen.ModulePath | Should -Be "$TestDrive/mod"
+    [bool]$Seen.InstallMissing | Should -BeFalse
+    $Seen.BlockedVersion['ExchangeOnlineManagement'] | Should -Be '3.10'
+    Get-ChildItem "$TestDrive/fromfile" | Should -Not -BeNullOrEmpty
+  }
+  It 'is found at the default location and can be ignored' {
+    $before = $env:ProgramFiles
+    $folder = Join-Path $TestDrive 'pf' 'PowerShellScriptServerUpdate'
+    New-Item $folder -ItemType Directory | Out-Null
+    Set-Content (Join-Path $folder 'config.json') '{ "ProxyUri": "proxy.example.com:8080" }'
+    try {
+      $env:ProgramFiles = Join-Path $TestDrive 'pf'
+      Update-ScriptServer -Component Git @paths
+      $Seen.Proxy | Should -Be 'http://proxy.example.com:8080/'
+      Update-ScriptServer -Component Git @paths -ConfigPath ''
+      $Seen.Proxy | Should -BeNullOrEmpty
+    }
+    finally { $env:ProgramFiles = if ($null -eq $before) { [NullString]::Value } else { $before } }
+  }
+  It 'stops before updating: <case>' -ForEach @(
+    @{ case = 'missing file'; json = $null; message = '*not found*' }
+    @{ case = 'no JSON'; json = '{ "LogPath": "C:\Logs" }'; message = '*not valid JSON*twice*' }
+    @{ case = 'single backslash that JSON accepts'; json = '{ "LogPath": "C:\temp" }'; message = '*control character*' }
+    @{ case = 'no object'; json = '["Modules"]'; message = '*one JSON object*' }
+    @{ case = 'unknown setting'; json = '{ "Proxy": "x" }'; message = "*Unknown setting 'Proxy'*ProxyUri*" }
+    @{ case = 'unknown component'; json = '{ "Component": ["Modul"] }'; message = '*Component*Modul*' }
+    @{ case = 'empty module list'; json = '{ "ModuleName": [] }'; message = '*ModuleName*' }
+    @{ case = 'port out of range'; json = '{ "SmtpPort": 99999 }'; message = '*SmtpPort*' }
+    @{ case = 'version without quotes'; json = '{ "BlockedVersion": { "A": [3.10] } }'; message = '*quotes*' }
+    @{ case = 'password in the file'; json = '{ "SmtpCredential": { "Password": "x" } }'; message = '*Do not store passwords*' }
+  ) {
+    Remove-Item $file -ErrorAction Ignore
+    if ($json) { Set-Content $file $json }
+    { Update-ScriptServer -ConfigPath $file } | Should -Throw $message
+    $Seen | Should -BeNullOrEmpty
+  }
+  It 'reads the SMTP credentials from a separate file' {
+    $credentialFile = Join-Path $TestDrive 'smtp.xml'
+    [pscredential]::new('user', (ConvertTo-SecureString 'secret' -AsPlainText -Force)) | Export-Clixml $credentialFile
+    Set-Content $file (@{ SmtpCredential = $credentialFile } | ConvertTo-Json)
+    $settings = InModuleScope PowerShellScriptServerUpdate -Parameters @{ f = $file } { Read-UpdateConfig -Path $f -AllowedName SmtpCredential }
+    $settings.SmtpCredential.GetNetworkCredential().Password | Should -Be 'secret'
+  }
+  It 'has an example with every setting and the default values' {
+    $example = Join-Path $PSScriptRoot '../PowerShellScriptServerUpdate/config.example.json'
+    $common = [System.Management.Automation.PSCmdlet]::CommonParameters + [System.Management.Automation.PSCmdlet]::OptionalCommonParameters + 'ConfigPath'
+    $names = (Get-Command Update-ScriptServer).Parameters.Keys | Where-Object { $_ -notin $common }
+    (Get-Content $example -Raw | ConvertFrom-Json).PSObject.Properties.Name | Should -Be $names
+    Update-ScriptServer -Component Modules @paths -ConfigPath ''
+    $default = $Seen
+    Update-ScriptServer -Component Modules @paths -ConfigPath $example
+    $Seen.ModuleName | Should -Be $default.ModuleName
+    $Seen.BlockedVersion.ExchangeOnlineManagement | Should -Be $default.BlockedVersion.ExchangeOnlineManagement
+  }
+}
+
 Describe 'Gallery modules' {
   BeforeAll {
     # Pester cannot evaluate the dynamic parameters of the real Set-PSRepository, so the mock replaces a plain function.
@@ -172,6 +246,23 @@ Describe 'Git' {
       Remove-Item function:global:Invoke-FakeGit
       Remove-Variable FakeExitCode -Scope Global
     }
+  }
+}
+
+Describe '-WhatIf with a configuration file' {
+  It 'installs nothing and closes the transcript' {
+    Mock Assert-UpdateEnvironment -ModuleName PowerShellScriptServerUpdate
+    Mock Get-Command { [pscustomobject]@{ Source = 'Invoke-FakeGit' } } -ModuleName PowerShellScriptServerUpdate -ParameterFilter { $Name -eq 'git.exe' }
+    Mock Get-GitHubVersion { '2.48.0.windows.1' } -ModuleName PowerShellScriptServerUpdate
+    Mock Save-FileDownload { $true } -ModuleName PowerShellScriptServerUpdate
+    function global:Invoke-FakeGit { 'git version 2.47.1.windows.2' }
+    Set-Content "$TestDrive/config.json" '{ "Component": "Git" }'
+    try {
+      (Update-ScriptServer -ConfigPath "$TestDrive/config.json" -LogPath "$TestDrive/log" -DownloadPath "$TestDrive/dl" -WhatIf).Status | Should -Be 'WhatIf'
+      Should -Invoke Save-FileDownload -ModuleName PowerShellScriptServerUpdate -Times 0 -Exactly
+      Get-Content "$TestDrive/log/*.log" -Raw | Should -Match '\*{10}\s*$'
+    }
+    finally { Remove-Item function:global:Invoke-FakeGit }
   }
 }
 
